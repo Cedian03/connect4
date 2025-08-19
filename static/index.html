@@ -1,12 +1,76 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <title>Websocket Demo</title>
+  <title>Connect 4</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <input id="input" placeholder="Message...">
-  <button onclick="send()">Send</button>
-  <div id="messages"></div>
-  <script src="/app.js"></script>
+  <button id="joinQueue" onclick="joinQueue()">joinQueue</button>
+  <button id="leaveQueue" onclick="leaveQueue()">leaveQueue</button>
+  <button id="forfeit" onclick="forfeit()">forfeit</button>
+
+  <div id="container">
+    <div id="board">  
+      <div class="column" onclick="try_move(0)">
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+      </div>
+      <div class="column" onclick="try_move(1)">
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+      </div>
+      <div class="column" onclick="try_move(2)">
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+      </div>
+      <div class="column" onclick="try_move(3)">
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+      </div>
+      <div class="column" onclick="try_move(4)">
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+      </div>
+      <div class="column" onclick="try_move(5)">
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+      </div>
+      <div class="column" onclick="try_move(6)"">
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+        <a>.</a>
+      </div>
+    </div>
+  </div>
+
+
+  <script src="script.js"></script>
 </body>
 </html>
