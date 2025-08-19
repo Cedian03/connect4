@@ -3,9 +3,9 @@ const messages = document.getElementById('messages');
 const input = document.getElementById('input');
 
 ws.onmessage = (e) => {
-  const div = document.createElement('div');
-  div.textContent = e.data;
-  messages.appendChild(div);
+  const pre = document.createElement('div');
+  pre.textContent = e.data;
+  messages.appendChild(pre);
 };
 
 function send() {
