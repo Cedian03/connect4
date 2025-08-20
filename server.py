@@ -1,9 +1,12 @@
 from __future__ import annotations
-from typing import Any, Optional
+from abc import ABC, abstractmethod
 from enum import StrEnum
 import json
+from typing import Any, Iterator, Optional
+from uuid import UUID
 
 from websockets.asyncio.server import serve, ServerConnection
+from websockets.protocol import State
 
 BOARD_WIDTH = 7
 BOARD_HEIGHT = 6
@@ -13,23 +16,15 @@ GAMES: list[Game] = []
 
 
 async def enqueue(player: Player):
-    print(
-        "{} is now in queue ({} in queue)".format(
-            player._socket.remote_address, len(QUEUE) + 1
-        )
-    )
+    print("{} is now in queue ({} in queue)".format(player.id, len(QUEUE) + 1))
 
     if QUEUE:
-        players = [QUEUE.pop(), player]
-        game = Game(*players)
+        x_player, o_player = QUEUE.pop(), player
+        game = Game(x_player, o_player)
 
-        print(
-            "Game created between {} & {}".format(
-                players[0]._socket.remote_address, players[1]._socket.remote_address
-            )
-        )
+        print("Game created between {} & {}".format(x_player.id, o_player.id))
 
-        for player, disk in zip(players, [Disk.X, Disk.O]):
+        for player, disk in zip([x_player, o_player], Disk):
             player.transition_to(GamingPlayer(game, disk))
             await player.send(GameMessage(disk))
 
@@ -40,11 +35,7 @@ async def enqueue(player: Player):
 
 
 def dequeue(player: Player):
-    print(
-        "{} is no longer in queue ({} in queue)".format(
-            player._socket.remote_address, len(QUEUE)
-        )
-    )
+    print("{} is no longer in queue ({} in queue)".format(player.id, len(QUEUE)))
 
     QUEUE.remove(player)
     player.transition_to(ChillingPlayer())
@@ -57,7 +48,14 @@ class Disk(StrEnum):
     def __invert__(self):
         if self == Disk.X:
             return Disk.O
-        return self.X
+        return Disk.X
+
+
+class Conclusion:
+    winner: Optional[Disk]
+
+    def __init__(self, winner: Optional[Disk]) -> None:
+        self.winner = winner
 
 
 class Board:
@@ -74,19 +72,59 @@ class Board:
         self._state[index[0]][index[1]] = item
 
     def play(self, col: int):
-        if (row := self.free_row_in(col)) is None:
+        if not (row := self.free_row_in(col)):
             raise Exception("TODO")
 
-        self[[col, row]] = self.to_play()
+        self[[col, row]] = self.disk_to_play()
         self._turn += 1
 
-    def to_play(self) -> Disk:
+        return self.check_for_conclusion()
+
+    def disk_to_play(self) -> Disk:
         return Disk.X if self._turn % 2 == 0 else Disk.O
 
     def free_row_in(self, col: int) -> Optional[int]:
         for r, d in enumerate(self._state[col]):
             if d is None:
                 return r
+
+    def check_for_conclusion(self) -> Optional[Conclusion]:
+        if disk := self.check_four_connected():
+            return Conclusion(disk)
+
+        if self._turn == BOARD_WIDTH * BOARD_HEIGHT:
+            return Conclusion(None)
+
+        return None
+
+    def check_four_connected(self) -> Optional[Disk]:
+        for col in range(BOARD_WIDTH):
+            for row in range(BOARD_HEIGHT):
+                disk = self._state[col][row]
+                if disk is None:
+                    continue
+
+                if col <= BOARD_WIDTH - 4 and all(
+                    self._state[col + i][row] == disk for i in range(4)
+                ):
+                    return disk
+                if row <= BOARD_HEIGHT - 4 and all(
+                    self._state[col][row + i] == disk for i in range(4)
+                ):
+                    return disk
+                if (
+                    col <= BOARD_WIDTH - 4
+                    and row >= 3
+                    and all(self._state[col + i][row - i] == disk for i in range(4))
+                ):
+                    return disk
+                if (
+                    col <= BOARD_WIDTH - 4
+                    and row <= BOARD_HEIGHT - 4
+                    and all(self._state[col + i][row + i] == disk for i in range(4))
+                ):
+                    return disk
+        return None
 
 
 class Player:
@@ -99,13 +137,9 @@ class Player:
 
     def transition_to(self, state: PlayerState):
         self._state = state
-        self._state._player = self
+        self._state.player = self
 
-        print(
-            "{} is now a {}".format(
-                self._socket.remote_address, self._state.__class__.__name__
-            )
-        )
+        print("{} is now a {}".format(self.id, type(state).__name__))
 
     async def handle_incomming(self, message: dict[str, Any]):
         await self._state.handle_incomming(message)
@@ -113,36 +147,46 @@ class Player:
     async def disconnect(self):
         await self._state.disconnect()
 
+    @property
+    def id(self) -> UUID:
+        return self._socket.id
+
     async def send(self, message: Message):
-        await self._socket.send(message.__encode__())
+        await self._socket.send(message.json())
 
 
 class PlayerState:
-    _player: Player = None
+    @property
+    def player(self) -> Player:
+        return self._player
 
-    async def handle_incomming(self, message): ...
+    @player.setter
+    def player(self, player: Player):
+        self._player = player
+
+    async def handle_incomming(self, message: dict[str, Any]): ...
     async def disconnect(self): ...
 
 
 class ChillingPlayer(PlayerState):
-    async def handle_incomming(self, message):
+    async def handle_incomming(self, message: dict[str, Any]):
         match message["type"]:
             case "joinQueue":
-                await enqueue(self._player)
+                await enqueue(self.player)
             case _:
                 raise Exception("TODO")
 
 
 class QueuingPlayer(PlayerState):
-    async def handle_incomming(self, message):
+    async def handle_incomming(self, message: dict[str, Any]):
         match message["type"]:
             case "leaveQueue":
-                dequeue(self._player)
+                dequeue(self.player)
             case _:
                 raise Exception("TODO")
 
     async def disconnect(self):
-        dequeue(self._player)
+        dequeue(self.player)
 
 
 class GamingPlayer(PlayerState):
@@ -154,10 +198,10 @@ class GamingPlayer(PlayerState):
         self._game = game
         self._disk = disk
 
-    async def handle_incomming(self, message):
+    async def handle_incomming(self, message: dict[str, Any]):
         match message["type"]:
             case "move":
-                if self._game._board.to_play() != self._disk:
+                if self._game._board.disk_to_play() != self._disk:
                     raise Exception("TODO")
 
                 await self.play(message["col"])
@@ -173,52 +217,71 @@ class GamingPlayer(PlayerState):
         await self._game.play(col)
 
     async def forfeit(self):
-        await self._game.forfeit(self._disk)
-
-
-async def callback(socket: ServerConnection):
-    print("{} connected".format(socket.remote_address))
-
-    player = Player(socket)
-    async for message in socket:
-        print("{} sent `{}`".format(socket.remote_address, message))
-        await player._state.handle_incomming(json.loads(message))
-
-    await player._state.disconnect()
+        await self._game.forfeit(self.player)
 
 
 class Game:
-    _players: list[Player]
+    _x_player: Player
+    _o_player: Player
 
-    def __init__(self, x: Player, o: Player):
-        self._players = [x, o]
+    def __init__(self, x_player: Player, o_player: Player):
+        self._x_player = x_player
+        self._o_player = o_player
         self._board = Board()
 
     async def start(self):
-        for player, disk in zip(self._players, [Disk.X, Disk.O]):
+        for disk, player in self.players():
             await player.send(GameMessage(disk))
 
     async def play(self, col: int):
-        self._board.play(col)
-        await self.broadcast(StateMessage(self._board))
+        if conclusion := self._board.play(col):
+            await self.broadcast(FinalStateMessage(conclusion.winner, self._board))
+        else:
+            await self.broadcast(StateMessage(self._board))
 
-    async def forfeit(self, disk: Disk):
-        for player in self._players:
+    async def forfeit(self, player: Player):
+        if not (disk := self.disk_of(player)):
+            raise Exception("TODO")
+
+        for _, player in self.players():
             player.transition_to(ChillingPlayer())
 
         await self.broadcast(FinalStateMessage(~disk, self._board))
 
     async def broadcast(self, message: Message):
-        for player in self._players:
-            await player.send(message)
+        for _, player in self.players():
+            if player._socket.state == State.OPEN:
+                await player.send(message)
 
-    def is_player(self, player: Player) -> bool:
-        return player is self._players[self._board._turn % 2]
+    def disk_to_play(self) -> Disk:
+        return self._board.disk_to_play()
+
+    def player_to_play(self) -> Player:
+        return self.player_of(self.disk_to_play())
+
+    def is_player_to_play(self, player: Player) -> bool:
+        return player is self.player_to_play()
+
+    def disk_of(self, player: Player) -> Optional[Disk]:
+        for d, p in self.players():
+            if p is player:
+                return d
+
+    def player_of(self, disk: Disk) -> Player:
+        match disk:
+            case Disk.X:
+                return self._x_player
+            case Disk.O:
+                return self._o_player
+
+    def players(self) -> Iterator[tuple[Disk, Player]]:
+        yield Disk.X, self._x_player
+        yield Disk.O, self._o_player
 
 
-class Message:
-    def __encode__(self) -> str:
-        raise NotImplementedError()
+class Message(ABC):
+    @abstractmethod
+    def json(self) -> str: ...
 
 
 class GameMessage(Message):
@@ -227,7 +290,7 @@ class GameMessage(Message):
     def __init__(self, disk: Disk) -> None:
         self._disk = disk
 
-    def __encode__(self) -> str:
+    def json(self) -> str:
         return json.dumps(
             {
                 "type": "game",
@@ -242,12 +305,12 @@ class StateMessage(Message):
     def __init__(self, board: Board) -> None:
         self._board = board
 
-    def __encode__(self) -> str:
+    def json(self) -> str:
         return json.dumps(
             {
                 "type": "state",
                 "board": self._board._state,
-                "disk": self._board.to_play(),
+                "disk": self._board.disk_to_play()(),
             }
         )
 
@@ -260,7 +323,7 @@ class FinalStateMessage(Message):
         self._winner = winner
         self._board = board
 
-    def __encode__(self) -> str:
+    def json(self) -> str:
         return json.dumps(
             {
                 "type": "finalState",
@@ -268,6 +331,18 @@ class FinalStateMessage(Message):
                 "board": self._board._state,
             }
         )
+
+
+async def callback(socket: ServerConnection):
+    print("{} connected".format(socket.id))
+
+    player = Player(socket)
+    async for message in socket:
+        print("{} sent `{}`".format(socket.id, message))
+        await player._state.handle_incomming(json.loads(message))
+
+    print("{} disconnected".format(socket.id))
+    await player._state.disconnect()
 
 
 async def main():
